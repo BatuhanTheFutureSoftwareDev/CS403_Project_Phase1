@@ -1,7 +1,7 @@
 from .node import Node
 
 class Tree: 
-    # there is a 1-1 relationships between childs and Node's !!!!
+    # there is a 1-1 relationships between children and Node's !!!!
 
     def __init__(self):
       self.tree = {}
