@@ -1,7 +1,7 @@
 class MovePayload:
   def __init__(self, i, t, p, m, c):
-    self.__i = i
-    self.__t = t
+    self.__i = i # id
+    self.__t = t # timestamp
     self.__p = p
     self.__m = m
     self.__c = c
