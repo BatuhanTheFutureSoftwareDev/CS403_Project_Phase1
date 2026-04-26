@@ -137,7 +137,7 @@ def run_replica( # NOTE: All the parameters are set here; do not modify them
   if num_replicas > 1:
     while True:
 
-      # TODO: Broadcast the DONE message periodically
+      pub_socket.send_string(done_message)
 
       # TODO: Poll the socket subscribed to "ACK", and receive the message if exists
       # TODO: You should be keeping track of the 
