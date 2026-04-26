@@ -2,11 +2,12 @@ from .node import Node
 
 class Tree: 
     def __init__(self):
-      self.tree = {}
-      # form:
-      # {
-      #    child_id: Node
-      # }
+        self.tree = {}
+        Node.__repr__ = Node.__str__
+        # form:
+        # {
+        #    child_id: Node
+        # }
 
     def move(self, node: Node): # actually adding edge
         # 0: Discard 
@@ -48,21 +49,32 @@ class Tree:
     def delete_node(self, node_id):
         self.tree[node_id] = None
 
+    # def __call__(self):
+    #     # Returns the current state of the tree as a set of (p, m, c) triples.
+    #     state = set()
+    #     for node in self.tree.values():
+    #         if node is not None:
+    #             # Convert metadata dict to a frozenset of items to make it hashable
+    #             # This allows it to be stored in the set returned to the grader
+    #             m_hashable = tuple(sorted(node.metadata.items()))
+    #             state.add((node.parent, m_hashable, node.child))
+    #     return state
+
     def __call__(self):
-        # [span_0](start_span)Returns the current state of the tree as a set of (p, m, c) triples[span_0](end_span).
+        # [span_2](start_span)Returns the current state of the tree according to the set representation[span_2](end_span)
         state = set()
         for node in self.tree.values():
-            # Ensure we don't process None values created by delete_node
-            if node is not None: 
-                state.add((node.parent, node.metadata, node.child))
+            if node is not None:
+                state.add(node)
         return state
+
 
     def __getitem__(self, key):
         # [span_1](start_span)Given the ID of a node, returns the associated Node object or None[span_1](end_span).
         return self.tree.get(key, None)
 
     def __str__(self):
-        # [span_2](start_span)Returns the string representation of the tree state[span_2](end_span). 
-        # By calling self(), we get the set representation and convert it to a string.
+        # [span_1](start_span)The PDF requires a string representation of the tree state[span_1](end_span)
+        # Using pprint.pformat in main.py will call the __repr__ or __str__ of the 
+        # [span_2](start_span)set elements, which are your Node objects[span_2](end_span).
         return str(self())
-
