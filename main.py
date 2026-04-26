@@ -209,36 +209,10 @@ def run_replica(
   counter: int = 0
   move_generator = get_move_generator(tree_config)
 
-  # Generate moves until the maximum timestamp is reached
-  # while replica.current_timestamp() < max_timestamp:
-  #     parent_id, child_id, tree_type = move_generator(counter)
-
-  #     metadata = {
-  #       "count": counter,
-  #       "config": tree_type,
-  #       "replica": replica.id
-  #     }
-      
-  #     # Apply locally
-  #     payload = replica.apply_local_move(parent_id, metadata, child_id)
-      
-  #     # Broadcast MOVE
-  #     move_msg = {
-  #         'sender_id': payload.id,
-  #         'timestamp': payload.timestamp,
-  #         'parent': payload.parent,
-  #         'metadata': payload.metadata,
-  #         'child': payload.child
-  #     }
-  #     move_pub.send_multipart([b"MOVE", json.dumps(move_msg).encode('utf-8')])
-      
-  #     counter += 1
-  #     time.sleep(0.01) # Small delay to prevent overwhelming sockets
-
   while replica.current_timestamp() < max_timestamp:
     parent_id, child_id, tree_type = move_generator(counter)
     
-    # 1. Get the NEXT timestamp first so it can be included in metadata
+    # Get the NEXT timestamp first so it can be included in metadata
     # Alternatively, you can use replica.current_timestamp() + 1 if inc() is always +1
     target_timestamp = replica.current_timestamp() + 1
 
@@ -249,10 +223,10 @@ def run_replica(
       "replica": replica.id
     }
     
-    # 2. Apply locally (This will increment the clock to target_timestamp)
+    # Apply locally (This will increment the clock to target_timestamp)
     payload = replica.apply_local_move(parent_id, metadata, child_id)
     
-    # 3. Broadcast MOVE
+    # Broadcast MOVE
     move_msg = {
         'sender_id': payload.id,
         'timestamp': payload.timestamp,

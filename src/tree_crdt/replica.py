@@ -13,7 +13,7 @@ class Replica:
         self._clock = LamportClock(self._id)
         self._zmq_main_addr = f'tcp://{host}:{main_base + id}'
         self._zmq_listener_addr = f'tcp://{host}:{listener_base + id}'
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
 
     @property
     def id(self):
@@ -51,14 +51,19 @@ class Replica:
             return self._clock.timestamp
 
     def apply_local_move(self, parent, metadata, child):
-        new_timestamp = self.tick_clock(None)
-        payload = MovePayload(self._id, new_timestamp, parent, metadata, child)
-        self._apply_move(payload)
-        return payload 
+        with self.lock:
+            self._clock.update(None)
+            new_timestamp = self._clock.timestamp
+            if isinstance(metadata, dict) and "timestamp" in metadata:
+                metadata = {**metadata, "timestamp": new_timestamp}
+            payload = MovePayload(self._id, new_timestamp, parent, metadata, child)
+            self._apply_move(payload) # fine with RLock
+            return payload
     
-    def apply_remote_move(self, payload: MovePayload):
-        self.tick_clock(payload.timestamp)
-        self._apply_move(payload)
+    def apply_remote_move(self, payload):
+        with self.lock:
+            self._clock.update(payload.timestamp)
+            self._apply_move(payload)
 
     def _apply_move(self, move: MovePayload):
         with self.lock:
