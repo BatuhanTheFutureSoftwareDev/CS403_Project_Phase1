@@ -1,8 +1,6 @@
 from .node import Node
 
 class Tree: 
-    # there is a 1-1 relationships between children and Node's !!!!
-
     def __init__(self):
       self.tree = {}
       # form:
@@ -10,7 +8,7 @@ class Tree:
       #    child_id: Node
       # }
 
-    def add_node(self, node: Node):
+    def move(self, node: Node): # actually adding edge
         # 0: Discard 
         # 1: Fail
         # 2: Success
@@ -46,3 +44,25 @@ class Tree:
         self.tree[node.child] = node
         
         return 2, old_p # return success code and the old_p
+    
+    def delete_node(self, node_id):
+        self.tree[node_id] = None
+
+    def __call__(self):
+        # [span_0](start_span)Returns the current state of the tree as a set of (p, m, c) triples[span_0](end_span).
+        state = set()
+        for node in self.tree.values():
+            # Ensure we don't process None values created by delete_node
+            if node is not None: 
+                state.add((node.parent, node.metadata, node.child))
+        return state
+
+    def __getitem__(self, key):
+        # [span_1](start_span)Given the ID of a node, returns the associated Node object or None[span_1](end_span).
+        return self.tree.get(key, None)
+
+    def __str__(self):
+        # [span_2](start_span)Returns the string representation of the tree state[span_2](end_span). 
+        # By calling self(), we get the set representation and convert it to a string.
+        return str(self())
+

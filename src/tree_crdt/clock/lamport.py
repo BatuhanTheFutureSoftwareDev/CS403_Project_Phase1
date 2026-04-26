@@ -1,8 +1,6 @@
 from . import Clock
 
 class LamportClock(Clock):
-  # TODO: Implement this class by inheriting from Clock
-
   def __init__(self, replica_id):
     self._id = replica_id
     self._timestamp = 0
@@ -19,7 +17,13 @@ class LamportClock(Clock):
     self._timestamp += 1
 
   def update(self, received):
-    self._timestamp = max(received, self.timestamp) + 1
+    if received is None:
+      self._timestamp += 1
+    else:
+      self._timestamp = max(received, self.timestamp) + 1
+
+  # def __str__(self):
+  #   return str(self._timestamp)
 
   def __str__(self):
-    return f"Clock id: {self._id} at {self._timestamp}"
+    return str(f"Clock id: {self._id} at {self._timestamp}")

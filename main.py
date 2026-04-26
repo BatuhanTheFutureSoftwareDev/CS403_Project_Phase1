@@ -86,67 +86,191 @@ def get_move_generator(config_name):
 # The function should not return any value
 # See the PDF for a detailed description of the function
 
-def run_replica( # NOTE: All the parameters are set here; do not modify them
-  run_id, # The random UUID for the running session of the system
-  tree_config, # Retrieved from .env
-  replica_id, # The ID of the replica
-  replica_info, # Replica info: (host, main_base, listener_base)
-  num_replicas, # Number of replicas in the system
-  hosts, # The list of hosts in the system
-  max_timestamp, # The specified maximum timestamp
+def listener_thread_func(
+    replica_obj, 
+    zmq_context, 
+    shutdown_event, 
+    replica_info, 
+    num_replicas, 
+    hosts, 
+    all_replicas_done_event
+):
+    host, main_base, listener_base = replica_info
+    
+    # Create and setup MOVE-SUB socket
+    move_sub = zmq_context.socket(zmq.SUB)
+    move_sub.setsockopt_string(zmq.SUBSCRIBE, "MOVE")
+    move_sub.setsockopt_string(zmq.SUBSCRIBE, "DONE")
+    
+    # Connect MOVE-SUB to the main thread addresses of OTHER replicas
+    for i in range(num_replicas):
+        if i != replica_obj.id:
+            addr = f"tcp://{hosts[i]}:{main_base + i}"
+            move_sub.connect(addr)
+            
+    # Create and setup ACK-PUB socket
+    ack_pub = zmq_context.socket(zmq.PUB)
+    ack_pub.bind(replica_obj.listener_addr)
+    
+    # Poller for non-blocking receive
+    poller = zmq.Poller()
+    poller.register(move_sub, zmq.POLLIN)
+    
+    done_received_from = set()
+    
+    # Poll while the replica is not shutting down
+    while not shutdown_event.is_set():
+        socks = dict(poller.poll(100)) # 100ms timeout to allow checking shutdown_event
+        
+        if move_sub in socks:
+            topic_bytes, msg_bytes = move_sub.recv_multipart()
+            topic = topic_bytes.decode('utf-8')
+            msg = json.loads(msg_bytes.decode('utf-8'))
+            
+            if topic == "MOVE":
+                if msg['sender_id'] != replica_obj.id:
+                    # Create payload and apply
+                    payload = MovePayload(
+                        msg['sender_id'], 
+                        msg['timestamp'], 
+                        msg['parent'], 
+                        msg['metadata'], 
+                        msg['child']
+                    )
+                    replica_obj.apply_remote_move(payload)
+                    
+            elif topic == "DONE":
+                sender_id = msg['sender_id']
+                if sender_id != replica_obj.id:
+                    # Update Lamport clock with received timestamp
+                    replica_obj.tick_clock(msg['timestamp'])
+                    
+                    # Prepare and send ACK message
+                    ack_msg = {
+                        'sender_id': replica_obj.id,
+                        'timestamp': replica_obj.current_timestamp(),
+                        'ack_to': sender_id,
+                        'ack_timestamp': msg['timestamp']
+                    }
+                    ack_pub.send_multipart([b"ACK", json.dumps(ack_msg).encode('utf-8')])
+                    
+                    # Track DONE messages
+                    done_received_from.add(sender_id)
+                    if len(done_received_from) == num_replicas - 1:
+                        all_replicas_done_event.set()
+
+
+def run_replica(
+  run_id, 
+  tree_config, 
+  replica_id, 
+  replica_info, 
+  num_replicas, 
+  hosts, 
+  max_timestamp 
 ) -> None:
-  # TODO: Create the Replica object
+  host, main_base, listener_base = replica_info
+  
+  # Create the Replica object
+  replica = Replica(replica_id, host, main_base, listener_base)
 
-  # TODO: Create the ZeroMQ context for the sockets
-  # TODO: Create and setup the ZeroMQ socket for publishing to "MOVE" and "DONE"
+  # Events for orchestration
+  shutdown_event = threading.Event()
+  all_replicas_done_event = threading.Event()
 
-  # Give the socket time to stabilize before other replicas connect
+  # Create the ZeroMQ context for the sockets
+  zmq_context = zmq.Context()
+  
+  # Create and setup the ZeroMQ socket for publishing to "MOVE" and "DONE"
+  move_pub = zmq_context.socket(zmq.PUB)
+  move_pub.bind(replica.main_addr)
+
   time.sleep(1)
 
-  # TODO: Create and setup the ZeroMQ socket for getting subscribed to "ACK"
+  # Create and setup the ZeroMQ socket for getting subscribed to "ACK"
+  ack_sub = zmq_context.socket(zmq.SUB)
+  ack_sub.setsockopt_string(zmq.SUBSCRIBE, "ACK")
+  
+  # Connect ACK-SUB to listener thread addresses of OTHER replicas
+  for i in range(num_replicas):
+      if i != replica_id:
+          addr = f"tcp://{hosts[i]}:{listener_base + i}"
+          ack_sub.connect(addr)
 
-  # TODO: Create the listener thread with the arguments in the signature, and start it
-    # For non-existent parameters, you should create such parameters first as described
+  # Create the listener thread and start it
+  listener_t = threading.Thread(
+      target=listener_thread_func,
+      args=(replica, zmq_context, shutdown_event, replica_info, num_replicas, hosts, all_replicas_done_event)
+  )
+  listener_t.start()
 
-  # Wait for all replicas to bind their sockets
   time.sleep(3)
 
-  # A counter you can use for metadata purposes
   counter: int = 0
-  
-  # The tree configuration and the associated generator are retrieved
   move_generator = get_move_generator(tree_config)
 
-  # Continue until the maximum timestamp is reached (if it is not set, run indefinitely)
-  while True:
-    # TODO: Generate, apply, and broadcast MOVE operations
-      # Generation: parent_id, child_id, tree_type = move_generator(counter)
+  # Generate moves until the maximum timestamp is reached
+  while replica.current_timestamp() < max_timestamp:
+      parent_id, child_id, tree_type = move_generator(counter)
 
-      # Example metadata structure which you can see in sample_runs
-      # (You are free to use any dictionary structure you want):
-      # {
-      #   "count": counter,
-      #   "config": tree_type,
-      #   "replica": replica.id
-      # }
-    
-    break
+      metadata = {
+        "count": counter,
+        "config": tree_type,
+        "replica": replica.id
+      }
+      
+      # Apply locally
+      payload = replica.apply_local_move(parent_id, metadata, child_id)
+      
+      # Broadcast MOVE
+      move_msg = {
+          'sender_id': payload.id,
+          'timestamp': payload.timestamp,
+          'parent': payload.parent,
+          'metadata': payload.metadata,
+          'child': payload.child
+      }
+      move_pub.send_multipart([b"MOVE", json.dumps(move_msg).encode('utf-8')])
+      
+      counter += 1
+      time.sleep(0.01) # Small delay to prevent overwhelming sockets
 
-  # TODO: Generate the DONE message
+  # Poller for the ACK socket
+  ack_poller = zmq.Poller()
+  ack_poller.register(ack_sub, zmq.POLLIN)
+  
+  ack_received_from = set()
 
   if num_replicas > 1:
     while True:
+      # Generate and broadcast the DONE message
+      done_msg = {
+          'sender_id': replica.id,
+          'timestamp': replica.current_timestamp()
+      }
+      move_pub.send_multipart([b"DONE", json.dumps(done_msg).encode('utf-8')])
 
-      pub_socket.send_string(done_message)
+      # Poll the ACK socket periodically (e.g., every 300ms)
+      socks = dict(ack_poller.poll(300))
+      
+      if ack_sub in socks:
+          topic_bytes, msg_bytes = ack_sub.recv_multipart()
+          msg = json.loads(msg_bytes.decode('utf-8'))
+          
+          # Check target and sender ID
+          if msg['ack_to'] == replica.id and msg['sender_id'] != replica.id:
+              ack_received_from.add(msg['sender_id'])
 
-      # TODO: Poll the socket subscribed to "ACK", and receive the message if exists
-      # TODO: You should be keeping track of the 
-
-      # Continue until ACKs are received from all replicas
-
-      break
+      # Terminate loop if ACKs received from everyone AND all other replicas are DONE
+      if len(ack_received_from) == num_replicas - 1 and all_replicas_done_event.is_set():
+          shutdown_event.set()
+          break
+  else:
+      # Edge case for running a single replica (testing)
+      shutdown_event.set()
   
-  # TODO: Join the listener thread
+  # Join the listener thread
+  listener_t.join()
 
   # NOTE: You are not allowed to modify the with block below
   with open(f"runs/{run_id.hex}_replica_{replica.id}.txt", "w") as final_file:
@@ -154,7 +278,8 @@ def run_replica( # NOTE: All the parameters are set here; do not modify them
     final_file.write(pprint.pformat(replica.tree()))
 
 # -----------------------------------------
-def main( # NOTE: All the parameters are set here; do not modify them
+
+def main(
   num_replicas,
   tree_config,
   hosts,
@@ -162,16 +287,34 @@ def main( # NOTE: All the parameters are set here; do not modify them
   listener_base,
   max_timestamp = None,
 ) -> None:
-  # A run ID is generated as a random UUID for the current run of the system
   run_id: uuid.UUID = uuid.uuid4()
  
-  # The directory to write final tree state is created beforehand
   os.makedirs("runs", exist_ok = True)
 
-  # TODO: Create and start the replica processes
-  # NOTE: You should not create replica processes for remote replicas if you use any
+  processes = []
+  
+  # Create and start the replica processes
+  for i in range(num_replicas):
+      # Only create processes for local hosts (127.0.0.1 or localhost)
+      if hosts[i] in ["127.0.0.1", "localhost", "0.0.0.0"]:
+          p = multiprocessing.Process(
+              target=run_replica,
+              args=(
+                  run_id, 
+                  tree_config, 
+                  i, 
+                  (hosts[i], main_base, listener_base), 
+                  num_replicas, 
+                  hosts, 
+                  max_timestamp
+              )
+          )
+          processes.append(p)
+          p.start()
 
-  # TODO: Join the replica processes
+  # Join the replica processes
+  for p in processes:
+      p.join()
 
 # -----------------------------------------
 
