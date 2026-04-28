@@ -213,7 +213,6 @@ def run_replica(
     parent_id, child_id, tree_type = move_generator(counter)
     
     # Get the NEXT timestamp first so it can be included in metadata
-    # Alternatively, you can use replica.current_timestamp() + 1 if inc() is always +1
     target_timestamp = replica.current_timestamp() + 1
 
     metadata = {
