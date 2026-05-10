@@ -1,0 +1,21 @@
+[TREE STATE]
+Replica 2, tree structure: hierarchical, maximum timestamp: 80
+{Node(p=None,m={'count': 0, 'timestamp': 3, 'config': 'root', 'replica': 2},c=0),
+ Node(p=0,m={'count': 1, 'timestamp': 8, 'config': 'child', 'replica': 3},c=1),
+ Node(p=0,m={'count': 2, 'timestamp': 11, 'config': 'child', 'replica': 1},c=2),
+ Node(p=0,m={'count': 3, 'timestamp': 15, 'config': 'child', 'replica': 3},c=3),
+ Node(p=1,m={'count': 4, 'timestamp': 21, 'config': 'grandchild', 'replica': 1},c=14),
+ Node(p=2,m={'count': 5, 'timestamp': 25, 'config': 'grandchild', 'replica': 3},c=15),
+ Node(p=3,m={'count': 6, 'timestamp': 29, 'config': 'grandchild', 'replica': 3},c=16),
+ Node(p=1,m={'count': 7, 'timestamp': 35, 'config': 'grandchild', 'replica': 2},c=17),
+ Node(p=2,m={'count': 8, 'timestamp': 38, 'config': 'grandchild', 'replica': 3},c=18),
+ Node(p=3,m={'count': 9, 'timestamp': 42, 'config': 'grandchild', 'replica': 3},c=19),
+ Node(p=1,m={'count': 10, 'timestamp': 46, 'config': 'grandchild', 'replica': 3},c=20),
+ Node(p=2,m={'count': 11, 'timestamp': 50, 'config': 'grandchild', 'replica': 3},c=21),
+ Node(p=3,m={'count': 12, 'timestamp': 54, 'config': 'grandchild', 'replica': 3},c=22),
+ Node(p=1,m={'count': 13, 'timestamp': 58, 'config': 'grandchild', 'replica': 3},c=23),
+ Node(p=2,m={'count': 14, 'timestamp': 62, 'config': 'grandchild', 'replica': 3},c=24),
+ Node(p=3,m={'count': 15, 'timestamp': 66, 'config': 'grandchild', 'replica': 3},c=25),
+ Node(p=1,m={'count': 16, 'timestamp': 70, 'config': 'grandchild', 'replica': 3},c=26),
+ Node(p=2,m={'count': 17, 'timestamp': 76, 'config': 'grandchild', 'replica': 1},c=27),
+ Node(p=3,m={'count': 18, 'timestamp': 79, 'config': 'grandchild', 'replica': 1},c=28)}

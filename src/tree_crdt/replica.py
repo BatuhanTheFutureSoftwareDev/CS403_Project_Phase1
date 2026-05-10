@@ -1,19 +1,24 @@
-import threading
 import copy
+import threading
+
 from .clock.lamport import LamportClock
-from .tree.node import Node
 from .payload import MovePayload
 from .tree import Tree
+from .tree.node import Node
+
 
 class Replica:
-    def __init__(self, id, host, main_base, listener_base):
+    def __init__(self, id, host, main_base, listener_base, num_replicas=None):
         self._id = id
         self._tree = Tree()
-        self._op_log = [] # Renamed from move_history to match PDF
-        self._clock = LamportClock(self._id)
+        # Only successful moves are recorded.
+        self._op_log = []
+        self._clock = LamportClock(id=id)
         self._zmq_main_addr = f'tcp://{host}:{main_base + id}'
         self._zmq_listener_addr = f'tcp://{host}:{listener_base + id}'
-        self.lock = threading.RLock()
+        self._lock = threading.RLock()
+
+    # ---- properties --------------------------------------------------
 
     @property
     def id(self):
@@ -21,15 +26,18 @@ class Replica:
 
     @property
     def clock(self):
-        return copy.deepcopy(self._clock)
+        with self._lock:
+            return copy.deepcopy(self._clock)
 
     @property
     def tree(self):
-        return copy.deepcopy(self._tree)
+        with self._lock:
+            return copy.deepcopy(self._tree)
 
     @property
     def log(self):
-        return copy.deepcopy(self._op_log)
+        with self._lock:
+            return copy.deepcopy(self._op_log)
 
     @property
     def main_addr(self):
@@ -39,97 +47,81 @@ class Replica:
     def listener_addr(self):
         return self._zmq_listener_addr
 
+    # ---- clock -------------------------------------------------------
+
     def current_timestamp(self):
         return self._clock.timestamp
 
     def tick_clock(self, received):
-        with self.lock:
-            if received is None:
-                self._clock.inc()
-            else:
-                self._clock.update(received)
+        with self._lock:
+            self._clock.update(received)
             return self._clock.timestamp
 
+    # ---- move application -------------------------------------------
+
     def apply_local_move(self, parent, metadata, child):
-        with self.lock:
+        with self._lock:
             self._clock.update(None)
-            new_timestamp = self._clock.timestamp
+            t = self._clock.timestamp
             if isinstance(metadata, dict) and "timestamp" in metadata:
-                metadata = {**metadata, "timestamp": new_timestamp}
-            payload = MovePayload(self._id, new_timestamp, parent, metadata, child)
-            self._apply_move(payload) # fine with RLock
-            return payload
-    
-    def apply_remote_move(self, payload):
-        with self.lock:
-            self._clock.update(payload.timestamp)
+                metadata = {**metadata, "timestamp": t}
+            payload = MovePayload(self._id, t, parent, metadata, child)
             self._apply_move(payload)
+            return payload
 
-    def _apply_move(self, move: MovePayload):
-        with self.lock:
-            if len(self._op_log) == 0:
-                # Passing Node object instead of 3 parameters
-                state, old_p = self._tree.move(Node(move.parent, move.metadata, move.child))
-                if state != 0: 
-                    self._op_log.append((move.id, move.timestamp, old_p, move.parent, move.metadata, move.child))
+    def apply_remote_move(self, op):
+        with self._lock:
+            self._clock.update(op.timestamp)
+            self._apply_move(op)
 
-            elif move.timestamp > self._op_log[-1][1]:
-                state, old_p = self._tree.move(Node(move.parent, move.metadata, move.child)) 
-                if state != 0: 
-                    self._op_log.append((move.id, move.timestamp, old_p, move.parent, move.metadata, move.child))
+    def _apply_move(self, op):
+        with self._lock:
+            # 1. Roll back every entry whose (t, id) is strictly greater.
+            to_redo = []
+            while self._op_log and self._is_successor(self._op_log[-1], op):
+                entry = self._op_log.pop()
+                self._undo(entry)
+                to_redo.append(entry)
 
-            elif move.timestamp == self._op_log[-1][1]:
-                to_redo_list = []
-                while (len(self._op_log) != 0 and move.id < self._op_log[-1][0] and move.timestamp == self._op_log[-1][1]): 
-                    last_op = self._op_log.pop()
-                    self.undo(last_op)
-                    to_redo_list.append(last_op)
+            # 2. Do this op.
+            self._do(op.id, op.timestamp, op.parent, op.metadata, op.child)
 
-                state, old_p = self._tree.move(Node(move.parent, move.metadata, move.child)) 
-                if state != 0: 
-                    self._op_log.append((move.id, move.timestamp, old_p, move.parent, move.metadata, move.child))
+            # 3. Redo rolled-back entries, smallest (t, id) first.
+            while to_redo:
+                e_id, e_t, _, p, m, c = to_redo.pop()
+                self._do(e_id, e_t, p, m, c)
 
-                while (len(to_redo_list) != 0): 
-                    to_redo = to_redo_list.pop()
-                    state, old_p = self._tree.move(Node(to_redo[3], to_redo[4], to_redo[5])) 
-                    if state != 0: 
-                        self._op_log.append((to_redo[0], to_redo[1], old_p, to_redo[3], to_redo[4], to_redo[5]))
+    # ---- helpers -----------------------------------------------------
 
-            else:
-                to_redo_list = []
-                while (len(self._op_log) != 0 and move.timestamp < self._op_log[-1][1]): 
-                    last_op = self._op_log.pop()
-                    self.undo(last_op)
-                    to_redo_list.append(last_op)
+    def _do(self, op_id, t, p, m, c):
+        """Apply (p, m, c) to the tree; log only if state actually changed."""
+        new_node = Node(p, m, c)
+        existing = self._tree.tree.get(c)
+        old_p = existing.parent if existing is not None else None
 
-                while (len(self._op_log) != 0 and move.id < self._op_log[-1][0] and move.timestamp == self._op_log[-1][1]): 
-                    last_op = self._op_log.pop()
-                    self.undo(last_op)
-                    to_redo_list.append(last_op)
+        self._tree.move(new_node)
 
-                state, old_p = self._tree.move(Node(move.parent, move.metadata, move.child)) 
-                if state != 0: 
-                    self._op_log.append((move.id, move.timestamp, old_p, move.parent, move.metadata, move.child))
+        after = self._tree.tree.get(c)
+        if after is not None and after == new_node and existing != new_node:
+            self._op_log.append((op_id, t, old_p, p, m, c))
 
-                while (len(to_redo_list) != 0): 
-                    to_redo = to_redo_list.pop()
-                    state, old_p = self._tree.move(Node(to_redo[3], to_redo[4], to_redo[5]))  
-                    if state != 0: 
-                        self._op_log.append((to_redo[0], to_redo[1], old_p, to_redo[3], to_redo[4], to_redo[5]))
+    @staticmethod
+    def _is_successor(entry, op):
+        """True iff entry's (t, id) > op's (t, id) lexicographically."""
+        e_id, e_t = entry[0], entry[1]
+        return (e_t, e_id) > (op.timestamp, op.id)
 
-    def undo(self, op_log):
-        child = op_log[5]
-        i = len(self._op_log) - 1
-        while (i >= 0):
-            if self._op_log[i][5] == child:
-                prev_p = self._op_log[i][3]
-                prev_m = self._op_log[i][4]
-                self._tree.tree[child] = Node(prev_p, prev_m, child) 
-                return 
-            
-            i -= 1
-
-        self._tree.delete_node(child) 
+    def _undo(self, entry):
+        """Revert the tree change made by `entry`."""
+        c = entry[5]
+        # Most recent applied op on c determines the prior state.
+        for prev in reversed(self._op_log):
+            if prev[5] == c:
+                _, _, _, p, m, _ = prev
+                self._tree.tree[c] = Node(p, m, c)
+                return
+        # No prior op on c — it was a creation. Remove.
+        self._tree.tree.pop(c, None)
 
     def __str__(self):
         return f"ID: {self._id}, Timestamp: {self.current_timestamp()}"

@@ -311,7 +311,8 @@ def main(
                   num_replicas, 
                   hosts, 
                   max_timestamp
-              )
+              ),
+              name=f"Replica-{i}"
           )
           processes.append(p)
           p.start()
